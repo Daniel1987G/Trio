@@ -2,15 +2,99 @@ name: 5. Check Trio U200 Updates
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 5'
+      timezone: 'Europe/Berlin'
+
+permissions:
+  contents: read
 
 jobs:
-  select-u200:
-    name: Bitte trio-u200 auswählen
+  check:
+    name: Check Donni2020
     runs-on: ubuntu-latest
 
     steps:
-      - name: Branch-Auswahl erklären
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: trio-u200
+          persist-credentials: false
+
+      - name: Check for updates
+        id: check_updates
+        shell: bash
         run: |
-          echo '### Bitte Branch `trio-u200` auswählen' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Dieser Branch enthält die eigentliche Update-Prüfung.' >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+          set -euo pipefail
+          trap 'cp "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/u200-update-summary.md" 2>/dev/null || true' EXIT
+
+          SOURCE=$(git ls-remote https://github.com/Donni2020/Trio-U200.git refs/heads/main | cut -f1)
+          CURRENT=$(tr -d '[:space:]' < .github/u200-last-synced.txt)
+
+          echo "## Trio U200 – Update-Status" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Donni2020 aktuell: \`$SOURCE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Zuletzt übernommen: \`$CURRENT\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -z "$SOURCE" ] || [ -z "$CURRENT" ]; then
+            echo "Versionsprüfung fehlgeschlagen." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          if [ "$SOURCE" = "$CURRENT" ]; then
+            echo "### ✅ Kein Update verfügbar" >> "$GITHUB_STEP_SUMMARY"
+            echo "Dein Trio U200 ist auf dem zuletzt übernommenen Stand." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### 📦 Update verfügbar" >> "$GITHUB_STEP_SUMMARY"
+            echo "Donni2020 hat einen anderen Commit-Stand veröffentlicht." >> "$GITHUB_STEP_SUMMARY"
+            echo "Bitte Änderungen manuell prüfen und übernehmen." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Send update report by email
+        if: ${{ !cancelled() }}
+        env:
+          SMTP_HOST: ${{ secrets.UPDATE_SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.UPDATE_SMTP_PORT }}
+          SMTP_USER: ${{ secrets.UPDATE_SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.UPDATE_SMTP_PASSWORD }}
+          MAIL_TO: ${{ secrets.UPDATE_MAIL_TO }}
+          CHECK_RESULT: ${{ steps.check_updates.outcome }}
+        run: |
+          python3 - <<'PY'
+          import os, ssl, smtplib
+          from pathlib import Path
+          from email.message import EmailMessage
+
+          required = ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "MAIL_TO")
+          if any(not os.environ.get(key) for key in required):
+              raise SystemExit("Mail configuration missing. Set the five UPDATE_* repository secrets.")
+
+          summary = Path(os.environ["RUNNER_TEMP"]) / "u200-update-summary.md"
+          body = summary.read_text(encoding="utf-8") if summary.exists() else ""
+          if os.environ["CHECK_RESULT"] != "success":
+              subject = "Trio U200 – Update-Prüfung fehlgeschlagen"
+          elif "Kein Update verfügbar" in body:
+              subject = "Trio U200 – Kein Update verfügbar"
+          elif "Update verfügbar" in body:
+              subject = "Trio U200 – Update verfügbar"
+          else:
+              subject = "Trio U200 – Ergebnis unklar"
+          msg = EmailMessage()
+          msg["Subject"] = subject
+          msg["From"] = os.environ["SMTP_USER"]
+          msg["To"] = os.environ["MAIL_TO"]
+          url = os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
+          msg.set_content(subject + "\n\n" + body + "\nGitHub Actions: " + url)
+          port = int(os.environ["SMTP_PORT"])
+          context = ssl.create_default_context()
+          if port == 465:
+              with smtplib.SMTP_SSL(os.environ["SMTP_HOST"], port, context=context, timeout=30) as server:
+                  server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+                  server.send_message(msg)
+          else:
+              with smtplib.SMTP(os.environ["SMTP_HOST"], port, timeout=30) as server:
+                  server.starttls(context=context)
+                  server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+                  server.send_message(msg)
+          PY
