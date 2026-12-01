@@ -82,6 +82,26 @@ extension InsulinConcentrationSettings {
                     .listRowBackground(Color.chart)
                 }
 
+                if let limits = state.medtrumPatchLimits {
+                    Section(header: Text("Medtrum Patch")) {
+                        Text(
+                            "Medtrum delivers in steps of 0.05 pump units for bolus and basal. With U200 the smallest step is 0.1 U of insulin, and Trio only offers rates and boluses in 0.1 steps."
+                        )
+                        if !state.current.isStandard {
+                            let factor = state.current.unitsPerPumpUnit
+                            Text(
+                                "The patch's own limits count pump units: hourly maximum \(Self.number(limits.hourly)) = \(Self.number(limits.hourly * factor)) U and daily maximum \(Self.number(limits.daily)) = \(Self.number(limits.daily * factor)) U of insulin. Trio cannot change them; to keep your usual limits, enter half the value under Pump → Patch Settings."
+                            )
+                            .foregroundStyle(.orange)
+                            Text(
+                                "A manual temp basal set in the Medtrum screens is in pump units as well: 1 U/h there delivers 2 U/h of insulin."
+                            )
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .listRowBackground(Color.chart)
+                }
+
                 Section(header: Text("Important")) {
                     Text(
                         "Only change this setting when the pump has been filled with insulin of the selected concentration, ideally when starting a new pod, patch or reservoir. A wrong setting means the pump delivers double or half of the intended insulin."
@@ -123,6 +143,26 @@ extension InsulinConcentrationSettings {
                 }
             }
             .alert(
+                "Adjust Basal Rates?",
+                isPresented: Binding(
+                    get: { state.basalProposalTarget != nil },
+                    set: { if !$0 { state.cancelBasalProposal() } }
+                )
+            ) {
+                if let target = state.basalProposalTarget {
+                    Button("Round Down and Switch to \(target.displayName)") {
+                        state.confirmBasalProposal()
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    state.cancelBasalProposal()
+                }
+            } message: {
+                Text(
+                    "With this concentration the pump cannot deliver these basal rates. They can be rounded down to the next deliverable rate:\n\n\(state.basalProposalText)\n\nYour current profile is saved first and can be restored under Therapy → Saved Profiles."
+                )
+            }
+            .alert(
                 "Insulin Concentration",
                 isPresented: Binding(
                     get: { state.errorMessage != nil },
@@ -136,5 +176,14 @@ extension InsulinConcentrationSettings {
             .navigationTitle("Insulin Concentration")
             .navigationBarTitleDisplayMode(.automatic)
         }
+    }
+}
+
+private extension InsulinConcentrationSettings.RootView {
+    static func number(_ value: Double) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 2
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 }

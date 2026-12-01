@@ -88,6 +88,9 @@ struct MealPhotoAnalysisSheet: View {
     @State private var showLibrary = false
     @State private var capturedImage: UIImage?
     @State private var libraryItems: [PhotosPickerItem] = []
+    /// Corrections after the analysis: the whole meal and each recognized food, 100 % = as estimated.
+    @State private var mealPercent = 100
+    @State private var itemPercents: [Int] = []
 
     private var isAnalyzing: Bool { parts.contains(where: \.isAnalyzing) }
 
@@ -159,6 +162,12 @@ struct MealPhotoAnalysisSheet: View {
                 maxSelectionCount: max(1, Self.maxPhotos - parts.count),
                 matching: .images
             )
+            .onChange(of: combined?.items.map(\.name) ?? []) {
+                itemPercents = Array(repeating: 100, count: combined?.items.count ?? 0)
+            }
+            .onAppear {
+                itemPercents = Array(repeating: 100, count: combined?.items.count ?? 0)
+            }
             .onChange(of: libraryItems) {
                 let items = libraryItems
                 guard !items.isEmpty else { return }
@@ -250,8 +259,39 @@ struct MealPhotoAnalysisSheet: View {
         .padding(.vertical, 2)
     }
 
-    @ViewBuilder private func resultSections(_ analysis: MealPhotoAnalysis) -> some View {
-        Section(header: analyzedCount > 1 ? Text("Estimate (Sum of \(analyzedCount) Photos)") : Text("Estimate")) {
+    private var isAdjusted: Bool {
+        !MealPhotoAnalysis.isUnchanged(mealPercent: mealPercent, itemPercents: itemPercents)
+    }
+
+    /// The estimate with the percentages applied.
+    private func effective(_ analysis: MealPhotoAnalysis) -> MealPhotoAnalysis {
+        isAdjusted ? analysis.adjusted(mealPercent: mealPercent, itemPercents: itemPercents) : analysis
+    }
+
+    private func itemPercentBinding(_ index: Int) -> Binding<Int> {
+        Binding(
+            get: { index < itemPercents.count ? itemPercents[index] : 100 },
+            set: { value in
+                if itemPercents.count <= index {
+                    itemPercents += Array(repeating: 100, count: index + 1 - itemPercents.count)
+                }
+                itemPercents[index] = value
+            }
+        )
+    }
+
+    @ViewBuilder private func resultSections(_ original: MealPhotoAnalysis) -> some View {
+        let analysis = effective(original)
+        Section(
+            header: analyzedCount > 1 ? Text("Estimate (Sum of \(analyzedCount) Photos)") : Text("Estimate"),
+            footer: isAdjusted ?
+                Text(
+                    String(
+                        localized: "Adjusted. As estimated: carbs \(grams(original.carbs)), fat \(grams(original.fat)), protein \(grams(original.protein)).",
+                        comment: "Meal photo: original estimate after a percentage change"
+                    )
+                ) : nil
+        ) {
             totalsRow(String(localized: "Carbs"), grams(analysis.carbs), bold: true)
             totalsRow(String(localized: "Fat"), grams(analysis.fat))
             totalsRow(String(localized: "Protein"), grams(analysis.protein))
@@ -267,22 +307,75 @@ struct MealPhotoAnalysisSheet: View {
             }
         }
 
-        if !analysis.items.isEmpty {
+        Section {
+            Stepper(
+                value: $mealPercent,
+                in: MealPhotoAnalysis.mealPercentRange,
+                step: MealPhotoAnalysis.percentStep
+            ) {
+                HStack {
+                    Text("Whole Meal")
+                    Spacer()
+                    Text("\(mealPercent) %")
+                        .monospacedDigit()
+                        .fontWeight(.semibold)
+                        .foregroundStyle(mealPercent == 100 ? Color.primary : Color.orange)
+                }
+            }
+            HStack {
+                ForEach([50, 75, 100, 125, 150], id: \.self) { value in
+                    Button("\(value) %") { mealPercent = value }
+                        .buttonStyle(.bordered)
+                        .tint(value == mealPercent ? .accentColor : .secondary)
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            if isAdjusted {
+                Button {
+                    mealPercent = 100
+                    itemPercents = Array(repeating: 100, count: original.items.count)
+                } label: {
+                    Label("Back to the Estimate", systemImage: "arrow.uturn.backward")
+                }
+            }
+        } header: {
+            Text("Adjust")
+        } footer: {
+            Text(
+                "For a smaller or larger portion than on the photo, or when you leave something. Single foods can be changed below; 0 % leaves a food out."
+            )
+        }
+
+        if !original.items.isEmpty {
             Section(header: Text("Recognized Foods")) {
-                ForEach(Array(analysis.items.enumerated()), id: \.offset) { _, item in
-                    VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(original.items.enumerated()), id: \.offset) { index, item in
+                    let percent = itemPercentBinding(index).wrappedValue
+                    let factor = Decimal(percent) / 100 * Decimal(mealPercent) / 100
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(item.name)
+                                .strikethrough(percent == 0)
                             Spacer()
                             if let itemGrams = item.grams {
-                                Text(grams(itemGrams)).foregroundStyle(.secondary)
+                                Text(grams(itemGrams * factor)).foregroundStyle(.secondary)
                             }
                         }
                         Text(
-                            "Carbs \(grams(item.carbs)) · Fat \(grams(item.fat)) · Protein \(grams(item.protein))"
+                            "Carbs \(grams(item.carbs * factor)) · Fat \(grams(item.fat * factor)) · Protein \(grams(item.protein * factor))"
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        Stepper(
+                            value: itemPercentBinding(index),
+                            in: MealPhotoAnalysis.itemPercentRange,
+                            step: 25
+                        ) {
+                            Text("\(percent) %")
+                                .font(.footnote)
+                                .monospacedDigit()
+                                .foregroundStyle(percent == 100 ? Color.secondary : Color.orange)
+                        }
                     }
                 }
             }
@@ -328,7 +421,7 @@ struct MealPhotoAnalysisSheet: View {
                 .foregroundStyle(.secondary)
 
             Button {
-                onApply(analysis)
+                onApply(effective(original))
                 dismiss()
             } label: {
                 Text("Use These Values").frame(maxWidth: .infinity)

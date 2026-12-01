@@ -1,11 +1,13 @@
 import Foundation
 import HealthKit
 import LoopKit
+import MedtrumKit
 
 extension InsulinConcentrationSettings {
     final class Provider: BaseProvider, InsulinConcentrationSettingsProvider {
         @Injected() private var settingsManager: SettingsManager!
         @Injected() private var broadcaster: Broadcaster!
+        @Injected() private var backupManager: BackupManager!
 
         var currentConcentration: InsulinConcentration {
             settingsManager.settings.pumpInsulinConcentration
@@ -13,6 +15,13 @@ extension InsulinConcentrationSettings {
 
         var isPumpPaired: Bool {
             deviceManager.pumpManager != nil
+        }
+
+        /// A Medtrum patch's own hourly and daily maximum, in pump units (nil for other pumps).
+        /// Trio cannot write them (Medtrum has no delivery limit sync), so they are shown as a hint.
+        var medtrumPatchLimits: (hourly: Double, daily: Double)? {
+            guard let medtrum = deviceManager.pumpManager as? MedtrumPumpManager else { return nil }
+            return (medtrum.state.maxHourlyInsulin, medtrum.state.maxDailyInsulin)
         }
 
         func bolusIncrement(for concentration: InsulinConcentration) -> Decimal? {
@@ -83,6 +92,69 @@ extension InsulinConcentrationSettings {
             try requireDeliverable(scheduleItems, pump: pump, concentration: currentConcentration)
             // limits first is the safe order whichever way the previous attempt went
             try await syncPump(pump, scheduleItems: scheduleItems, limitsFirst: true)
+        }
+
+        // MARK: - Adjusting the basal rates
+
+        func basalAdjustments(for concentration: InsulinConcentration) -> [InsulinConcentrationSettings.BasalAdjustment] {
+            guard let pump = deviceManager.pumpManager else { return [] }
+            let profile = storage.retrieve(OpenAPS.Settings.basalProfile, as: [BasalProfileEntry].self) ?? []
+            var seen = Set<Decimal>()
+            return profile.compactMap { entry -> InsulinConcentrationSettings.BasalAdjustment? in
+                guard let rounded = deliverableRate(for: entry.rate, pump: pump, concentration: concentration),
+                      rounded != entry.rate, seen.insert(entry.rate).inserted
+                else { return nil }
+                return InsulinConcentrationSettings.BasalAdjustment(from: entry.rate, to: rounded)
+            }
+            .sorted { $0.from < $1.from }
+        }
+
+        func applyAdjustingBasalRates(_ concentration: InsulinConcentration) async throws {
+            guard let pump = deviceManager.pumpManager else {
+                try await apply(concentration)
+                return
+            }
+            let profile = storage.retrieve(OpenAPS.Settings.basalProfile, as: [BasalProfileEntry].self) ?? []
+            guard !profile.isEmpty else { throw InsulinConcentrationChangeError.missingBasalProfile }
+            guard case .noBolus = pump.status.bolusState else {
+                throw InsulinConcentrationChangeError.bolusInProgress
+            }
+
+            // keep the old rates restorable under Therapy → Saved Profiles
+            _ = try? backupManager.saveCurrentProfile(
+                name: String(
+                    localized: "Before U\(concentration.rawValue)",
+                    comment: "Name of the profile saved before rounding basal rates for a concentration"
+                )
+            )
+
+            let adjusted = profile.map { entry -> BasalProfileEntry in
+                guard let rounded = deliverableRate(for: entry.rate, pump: pump, concentration: concentration) else {
+                    return entry
+                }
+                return BasalProfileEntry(start: entry.start, minutes: entry.minutes, rate: rounded)
+            }
+            storage.save(adjusted, as: OpenAPS.Settings.basalProfile)
+            debug(
+                .deviceManager,
+                "Basal rates rounded for U\(concentration.rawValue): \(profile.map(\.rate)) -> \(adjusted.map(\.rate))"
+            )
+            try await apply(concentration)
+        }
+
+        /// The deliverable rate a scheduled rate is rounded down to, never zero; nil when it already fits.
+        private func deliverableRate(
+            for rate: Decimal,
+            pump: PumpManager,
+            concentration: InsulinConcentration
+        ) -> Decimal? {
+            let actual = rate.nearestDouble
+            guard !pump.undeliverableBasalRates([actual], concentration: concentration).isEmpty else { return nil }
+            var rounded = pump.roundToSupportedBasalRate(actualUnitsPerHour: actual, concentration: concentration)
+            if rounded <= 0, actual > 0 {
+                rounded = pump.supportedBasalRates(concentration: concentration).first(where: { $0 > 0 }) ?? actual
+            }
+            return Decimal(rounded).rounded(scale: 3)
         }
 
         // MARK: - Pump sync

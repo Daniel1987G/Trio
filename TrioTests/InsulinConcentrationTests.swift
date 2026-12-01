@@ -169,6 +169,26 @@ import Testing
         #expect(pump.supportedBasalRates(concentration: .u200)[1] == 0.1)
     }
 
+    @Test("A value a hair below a step keeps that step (Medtrum 0.05 tables, floor rounding)") func hairLowValues() {
+        // Medtrum: bolus and basal in 0.05 pump U steps, rounded down without tolerance
+        let pump = MockPumpManager()
+        pump.state.supportedBolusVolumes = (1 ... 600).map { Double($0) / 20 }
+        pump.state.supportedBasalRates = (0 ... 500).map { Double($0) / 20 }
+
+        // what a Decimal -> Double hop can deliver for 0.8 and 0.3
+        #expect(pump.roundToSupportedBasalRate(actualUnitsPerHour: 0.8.nextDown, concentration: .u200) == 0.8)
+        #expect(pump.roundToSupportedBolusVolume(actualUnits: 0.3.nextDown, concentration: .u200) == 0.3)
+        #expect(pump.roundToSupportedBolusVolume(actualUnits: 0.35.nextDown, concentration: .u100) == 0.35)
+        #expect(pump.undeliverableBasalRates([0.8.nextDown, 1.2.nextDown], concentration: .u200).isEmpty)
+        // a value really between two steps is still rounded down
+        #expect(pump.roundToSupportedBasalRate(actualUnitsPerHour: 0.85, concentration: .u200) == 0.8)
+        #expect(pump.roundToSupportedBolusVolume(actualUnits: 0.39, concentration: .u200) == 0.3)
+
+        let items = [RepeatingScheduleValue(startTime: 0, value: 0.8.nextDown)]
+        pump.syncBasalRateSchedule(actualItems: items, concentration: .u200) { _ in }
+        #expect(pump.state.basalRateSchedule?.items.map(\.value) == [0.4])
+    }
+
     @Test("The basal schedule written to the pump is in pump units") func basalScheduleSync() {
         let pump = MockPumpManager()
         let items = [

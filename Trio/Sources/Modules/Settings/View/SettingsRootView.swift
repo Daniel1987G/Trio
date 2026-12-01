@@ -98,9 +98,9 @@ extension Settings {
                         .foregroundColor(.secondary)
                 }
 
-                // Show latest dev version on any branch except main
+                // Show latest dev version on any branch except main (off in OpenTrio)
                 let buildDetails = BuildDetails.shared
-                if buildDetails.trioBranch != "main" {
+                if AppVersionChecker.showsDevVersionHint, buildDetails.trioBranch != "main" {
                     if let devVersion = versionInfo.latestDevVersion {
                         let devUpdateColor: Color = versionInfo.isDevUpdateAvailable ? .orange : .secondary
                         let devVersionIconName = versionInfo.isDevUpdateAvailable ? "arrow.up.circle.fill" : "hammer.fill"
@@ -410,9 +410,10 @@ extension Settings {
                     versionInfo.isUpdateAvailable = isNewer
                     versionInfo.isBlacklisted = isBlacklisted
 
-                    // Fetch dev version if not on main branch
+                    // Fetch dev version if not on main branch. Off in OpenTrio: Trio's dev branch is
+                    // not the version OpenTrio users update to.
                     let buildDetails = BuildDetails.shared
-                    if buildDetails.trioBranch != "main" {
+                    if AppVersionChecker.showsDevVersionHint, buildDetails.trioBranch != "main" {
                         let (devVersion, isDevNewer) = await AppVersionChecker.shared.checkForNewDevVersion()
                         versionInfo.latestDevVersion = devVersion
                         versionInfo.isDevUpdateAvailable = isDevNewer

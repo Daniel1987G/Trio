@@ -87,6 +87,73 @@ struct MealPhotoAnalysis: Codable, Equatable {
     }
 }
 
+// MARK: - Percentage adjustment
+
+extension MealPhotoAnalysis {
+    /// Range and step of the percentages offered after the analysis (100 % = as estimated).
+    static let mealPercentRange = 10 ... 300
+    static let itemPercentRange = 0 ... 300
+    static let percentStep = 5
+
+    /// The estimate with the user's corrections: each recognized food by its own percentage (e.g. only
+    /// half of the fries), then the whole meal by `mealPercent` (e.g. a larger portion).
+    ///
+    /// The totals keep the AI's own totals as the base. A food's percentage changes them by the share
+    /// that food has in the sum of all foods, separately for carbs, fat and protein, so a food without
+    /// carbs leaves the carbs alone. Values are rounded to whole grams.
+    func adjusted(mealPercent: Int, itemPercents: [Int]) -> MealPhotoAnalysis {
+        let meal = Decimal(max(mealPercent, 0)) / 100
+        let percents = items.indices.map { index in
+            Decimal(max(index < itemPercents.count ? itemPercents[index] : 100, 0)) / 100
+        }
+
+        func total(_ estimate: Decimal, _ value: (Item) -> Decimal) -> Decimal {
+            let sum = items.reduce(Decimal(0)) { $0 + value($1) }
+            guard sum > 0 else { return Self.wholeGrams(estimate * meal) }
+            var kept: Decimal = 0
+            for (item, percent) in zip(items, percents) {
+                kept += value(item) * percent
+            }
+            return Self.wholeGrams(estimate * (kept / sum) * meal)
+        }
+
+        // a food set to 0 % was not eaten
+        var adjustedItems: [Item] = []
+        for (item, percent) in zip(items, percents) where percent > 0 {
+            let factor: Decimal = percent * meal
+            let itemGrams: Decimal? = item.grams.map { Self.wholeGrams($0 * factor) }
+            adjustedItems.append(Item(
+                name: item.name,
+                grams: itemGrams,
+                carbs: Self.wholeGrams(item.carbs * factor),
+                fat: Self.wholeGrams(item.fat * factor),
+                protein: Self.wholeGrams(item.protein * factor)
+            ))
+        }
+
+        return MealPhotoAnalysis(
+            items: adjustedItems,
+            carbs: total(carbs, \.carbs),
+            fat: total(fat, \.fat),
+            protein: total(protein, \.protein),
+            confidence: confidence,
+            notes: notes
+        )
+    }
+
+    /// True when every percentage is 100 %.
+    static func isUnchanged(mealPercent: Int, itemPercents: [Int]) -> Bool {
+        mealPercent == 100 && itemPercents.allSatisfy { $0 == 100 }
+    }
+
+    private static func wholeGrams(_ value: Decimal) -> Decimal {
+        var input = value
+        var result = Decimal()
+        NSDecimalRound(&result, &input, 0, .plain)
+        return max(result, 0)
+    }
+}
+
 // MARK: - Prompt and parsing
 
 enum MealPhotoAnalysisError: LocalizedError, Equatable {

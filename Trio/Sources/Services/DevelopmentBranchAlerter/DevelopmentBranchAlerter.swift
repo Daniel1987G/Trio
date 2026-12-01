@@ -35,11 +35,19 @@ import SwiftUI
 
     // MARK: - Public
 
+    /// OpenTrio is a fork: it is never built from Trio's released `main`, so the warning would
+    /// show on every launch. It is switched off; set this to true to bring it back.
+    static let isEnabled = false
+
     /// Raises the warning if this build did not come from `main`, at most once per launch.
     func alertIfNeeded() {
         #if DEV_BRANCH_WARNING_DISABLED
             return
         #else
+            guard Self.isEnabled else {
+                return
+            }
+
             guard !hasBeenAcknowledgedThisLaunch else {
                 return
             }

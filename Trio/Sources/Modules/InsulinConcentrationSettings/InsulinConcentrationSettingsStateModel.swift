@@ -9,11 +9,16 @@ extension InsulinConcentrationSettings {
         @Published var pending: InsulinConcentration?
         @Published var isApplying = false
         @Published var errorMessage: String?
+        /// Basal rates the pump cannot deliver at `basalProposalTarget`, offered for rounding.
+        @Published var basalProposal: [InsulinConcentrationSettings.BasalAdjustment] = []
+        @Published var basalProposalTarget: InsulinConcentration?
         @Published private(set) var isPumpPaired = false
         /// The pump still holds basal schedule / limits for a previous concentration.
         @Published private(set) var isPumpSyncPending = false
         /// Smallest bolus step per option, in actual units (empty without a pump).
         @Published private(set) var bolusIncrements: [InsulinConcentration: Decimal] = [:]
+        /// A Medtrum patch's hourly and daily maximum in pump units (nil for other pumps).
+        @Published private(set) var medtrumPatchLimits: (hourly: Double, daily: Double)?
 
         override func subscribe() {
             refresh()
@@ -28,6 +33,7 @@ extension InsulinConcentrationSettings {
                 increments[option] = provider.bolusIncrement(for: option)
             }
             bolusIncrements = increments
+            medtrumPatchLimits = provider.medtrumPatchLimits
         }
 
         func request(_ concentration: InsulinConcentration) {
@@ -46,7 +52,42 @@ extension InsulinConcentrationSettings {
             pending = nil
             isApplying = true
 
+            // rates the pump cannot deliver: offer to round them instead of refusing
+            let adjustments = provider.basalAdjustments(for: target)
+            guard adjustments.isEmpty else {
+                isApplying = false
+                basalProposal = adjustments
+                basalProposalTarget = target
+                return
+            }
             run { try await $0.apply(target) }
+        }
+
+        func confirmBasalProposal() {
+            guard let target = basalProposalTarget else { return }
+            basalProposal = []
+            basalProposalTarget = nil
+            isApplying = true
+            run { try await $0.applyAdjustingBasalRates(target) }
+        }
+
+        func cancelBasalProposal() {
+            basalProposal = []
+            basalProposalTarget = nil
+        }
+
+        /// "1.15 → 1.1 U/hr" per line.
+        var basalProposalText: String {
+            let formatter = NumberFormatter()
+            formatter.numberStyle = .decimal
+            formatter.minimumFractionDigits = 1
+            formatter.maximumFractionDigits = 3
+            let unit = String(localized: " U/hr", comment: "Basal rate unit")
+            return basalProposal.map {
+                (formatter.string(from: $0.from as NSNumber) ?? "\($0.from)") + " → " +
+                    (formatter.string(from: $0.to as NSNumber) ?? "\($0.to)") + unit
+            }
+            .joined(separator: "\n")
         }
 
         func retryPumpSync() {

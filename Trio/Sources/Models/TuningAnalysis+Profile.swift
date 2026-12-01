@@ -2,8 +2,13 @@ import Foundation
 
 extension TuningAnalysis {
     /// A profile with the suggested factors applied: entries split at the block edges, scaled,
-    /// rounded (basal to the pump's 0.05 U/h, ISF to 1 mg/dL, carb ratio to 0.1 g) and merged again.
-    static func proposedProfile(from current: ProfileSnapshot, report: Report, name: String) -> ProfileSnapshot {
+    /// rounded (basal to the pump's step, 0.05 U/h by default, ISF to 1 mg/dL, carb ratio to 0.1 g) and merged again.
+    static func proposedProfile(
+        from current: ProfileSnapshot,
+        report: Report,
+        name: String,
+        basalStep: Decimal = Decimal(string: "0.05")!
+    ) -> ProfileSnapshot {
         var proposed = current
         proposed.id = UUID()
         proposed.name = name
@@ -16,7 +21,7 @@ extension TuningAnalysis {
         let basal = scaled(
             current.basalProfile.map { (minutes: $0.minutes, value: $0.rate) },
             factors: basalFactors,
-            step: Decimal(string: "0.05")!
+            step: basalStep
         )
         proposed.basalProfile = basal.map {
             BasalProfileEntry(start: clock($0.minutes), minutes: $0.minutes, rate: $0.value)

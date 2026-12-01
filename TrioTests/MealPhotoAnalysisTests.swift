@@ -163,4 +163,50 @@ import Testing
         #expect(MealPhotoAnalysis.combined([main]) == main)
         #expect(MealPhotoAnalysis.combined([]) == nil)
     }
+
+    // MARK: - Percentage adjustment
+
+    private let meal = MealPhotoAnalysis(
+        items: [
+            .init(name: "Pasta", grams: 200, carbs: 60, fat: 2, protein: 10),
+            .init(name: "Sauce", grams: 100, carbs: 10, fat: 8, protein: 6),
+            .init(name: "Salat", grams: 80, carbs: 0, fat: 10, protein: 1)
+        ],
+        carbs: 70,
+        fat: 20,
+        protein: 17,
+        confidence: .medium,
+        notes: nil
+    )
+
+    @Test("100 % everywhere leaves the estimate as it is") func adjustUnchanged() {
+        #expect(meal.adjusted(mealPercent: 100, itemPercents: [100, 100, 100]) == meal)
+        #expect(MealPhotoAnalysis.isUnchanged(mealPercent: 100, itemPercents: [100, 100]))
+        #expect(!MealPhotoAnalysis.isUnchanged(mealPercent: 100, itemPercents: [100, 50]))
+    }
+
+    @Test("Whole meal by percentage") func adjustWholeMeal() {
+        let half = meal.adjusted(mealPercent: 50, itemPercents: [])
+        #expect(half.carbs == 35)
+        #expect(half.fat == 10)
+        #expect(half.items[0].grams == 100)
+    }
+
+    @Test("A single food changes the totals by its share") func adjustSingleFood() {
+        let halfPasta = meal.adjusted(mealPercent: 100, itemPercents: [50, 100, 100])
+        #expect(halfPasta.carbs == 40)
+        #expect(halfPasta.items[0].carbs == 30)
+        let noSalad = meal.adjusted(mealPercent: 100, itemPercents: [100, 100, 0])
+        #expect(noSalad.carbs == 70)
+        #expect(noSalad.fat == 10)
+        #expect(noSalad.items.count == 2)
+        let bigger = meal.adjusted(mealPercent: 150, itemPercents: [100, 100, 0])
+        #expect(bigger.carbs == 105)
+        #expect(bigger.fat == 15)
+    }
+
+    @Test("Without recognized foods only the whole meal changes") func adjustNoItems() {
+        let plain = MealPhotoAnalysis(items: [], carbs: 45, fat: 5, protein: 5, confidence: .low, notes: nil)
+        #expect(plain.adjusted(mealPercent: 120, itemPercents: []).carbs == 54)
+    }
 }

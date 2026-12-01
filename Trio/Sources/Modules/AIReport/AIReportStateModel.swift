@@ -118,7 +118,8 @@ extension AIReport {
                 from: currentProfile,
                 report: tuning,
                 name: String(localized: "Suggestion", comment: "Name of a suggested profile") + " " +
-                    Date().formatted(date: .abbreviated, time: .shortened)
+                    Date().formatted(date: .abbreviated, time: .shortened),
+                basalStep: backupManager?.basalRateStep() ?? Decimal(string: "0.05")!
             )
             return proposed.hasSameValues(as: currentProfile) ? nil : proposed
         }

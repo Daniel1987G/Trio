@@ -62,6 +62,10 @@ protocol BackupManager: AnyObject {
     /// Restores basal rates (sent to the pump first), ISF and carb ratios. The profile in use is saved as
     /// "Before Restore" first, unless an identical one is already saved.
     func restoreProfile(id: UUID) async throws -> BackupRestoreReport
+    /// Smallest basal rate step the pump can deliver, in actual U/h (0.1 at U200 on a 0.05 pump).
+    func basalRateStep() -> Decimal
+    /// The maximum basal rate (U/h) restored rates must not exceed.
+    func maxBasalRate() -> Decimal
 }
 
 /// Settings backup and restore. Backups are JSON files in `Documents/Backups` (visible in the Files app under
@@ -832,6 +836,21 @@ final class BaseBackupManager: BackupManager, Injectable {
         storage.save(all, as: OpenAPS.Settings.profileSnapshots)
         debug(.service, "Profile saved: \(snapshot.name) (\(origin.rawValue))")
         return snapshot
+    }
+
+    func basalRateStep() -> Decimal {
+        let fallback = Decimal(string: "0.05")!
+        guard let pump = deviceManager.pumpManager else { return fallback }
+        let rates = pump.supportedBasalRates(concentration: settingsManager.settings.pumpInsulinConcentration)
+            .filter { $0 > 0 }
+            .sorted()
+        let steps = zip(rates, rates.dropFirst()).map { $1 - $0 }.filter { $0 > 1e-9 }
+        guard let step = steps.min() else { return fallback }
+        return Decimal(step).rounded(scale: 3)
+    }
+
+    func maxBasalRate() -> Decimal {
+        settingsManager.pumpSettings.maxBasal
     }
 
     func saveProfileSnapshot(_ snapshot: ProfileSnapshot) {

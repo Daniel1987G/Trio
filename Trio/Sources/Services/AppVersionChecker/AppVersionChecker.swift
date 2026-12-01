@@ -80,6 +80,10 @@ import UIKit
     // are not shown too frequently (24 hours for blacklist and 2 weeks for update notifications).
     //
     // - Parameter viewController: The UIViewController on which to present any alerts.
+    /// Whether Settings shows the latest version of Trio's dev branch. Off in OpenTrio, a fork that
+    /// is not updated from Trio's dev branch.
+    static let showsDevVersionHint = false
+
     func checkAndNotifyVersionStatus(in viewController: UIViewController) {
         Task {
             let (latestVersion, isNewer, isBlacklisted) = await checkForNewVersion()

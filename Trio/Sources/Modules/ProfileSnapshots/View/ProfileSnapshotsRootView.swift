@@ -67,6 +67,11 @@ extension ProfileSnapshots {
                     } label: {
                         Label("Save Current Profile", systemImage: "square.and.arrow.down")
                     }
+                    NavigationLink {
+                        ScaleView(state: state)
+                    } label: {
+                        Label("Adjust by Percentage", systemImage: "percent")
+                    }
                 } else {
                     Text("Set basal rates, ISF and carb ratios first.")
                         .foregroundStyle(.secondary)

@@ -24,12 +24,22 @@ extension PumpManager {
 
     /// Rounds an actual bolus amount to the nearest amount the pump can deliver, in actual U.
     func roundToSupportedBolusVolume(actualUnits: Double, concentration: InsulinConcentration) -> Double {
-        concentration.fromPump(roundToSupportedBolusVolume(units: concentration.toPump(actualUnits)))
+        concentration.fromPump(roundToSupportedBolusVolume(units: Self.pumpValue(actualUnits, concentration)))
     }
 
     /// Rounds an actual basal rate to the nearest rate the pump can deliver, in actual U/h.
     func roundToSupportedBasalRate(actualUnitsPerHour: Double, concentration: InsulinConcentration) -> Double {
-        concentration.fromPump(roundToSupportedBasalRate(unitsPerHour: concentration.toPump(actualUnitsPerHour)))
+        concentration.fromPump(roundToSupportedBasalRate(unitsPerHour: Self.pumpValue(actualUnitsPerHour, concentration)))
+    }
+
+    /// The pump value for rounding against the pump's table. Some kits (Medtrum, Dana) round down
+    /// with `last(where: { $0 <= value })` and no tolerance, so a value a hair below a step
+    /// (0.8 U/h arriving as 0.7999999999999999 after a Decimal -> Double conversion) would lose a
+    /// whole step: 0.05 pump U, which is 0.1 U of insulin at U200. The nudge is far below any
+    /// pump step and cannot reach the next one.
+    static func pumpValue(_ actual: Double, _ concentration: InsulinConcentration) -> Double {
+        let pump = concentration.toPump(actual)
+        return pump > 0 ? pump + 1E-7 : pump
     }
 
     // MARK: Commands (actual -> pump)
@@ -89,7 +99,7 @@ extension PumpManager {
     private func pumpScheduleRate(forActual actual: Double, concentration: InsulinConcentration) -> Double {
         let pumpRate = concentration.toPump(actual)
         guard !concentration.isStandard else { return pumpRate }
-        let rounded = roundToSupportedBasalRate(unitsPerHour: pumpRate)
+        let rounded = roundToSupportedBasalRate(unitsPerHour: Self.pumpValue(actual, concentration))
         if rounded <= 0, actual > 0, let smallest = supportedBasalRates.first(where: { $0 > 0 }) {
             return smallest
         }
